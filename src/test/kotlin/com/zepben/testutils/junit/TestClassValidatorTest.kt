@@ -24,10 +24,10 @@ class TestClassValidatorTest {
 
     //
     // NOTE: The expected number of extensions detected in the `data` classes designed for testing. You might expect
-    //       2 and 8, but we can only get the field values from static members, so the non-static one is skipped.
+    //       2 and 9, but we can only get the field values from static members, so the non-static one is skipped.
     //
     private val expectedSystemErrInData = 2
-    private val expectedSystemOutInData = 7
+    private val expectedSystemOutInData = 8
 
     @Test
     internal fun `detects all the things we are worried about`() {
@@ -40,11 +40,6 @@ class TestClassValidatorTest {
             TestClassValidator.validate(packageName = "com.zepben.testutils.junit.data")
         }.toThrow<AssertionError>()
             .withMessage(
-                //
-                // NOTE: We use regex to allow the order to change on different systems depending on how they load
-                //       the classes. If the load order changes, so do the order of the list/map elements. This was
-                //       first noticed as a difference between a Windows system and CI (Linux).
-                //
                 Pattern.compile(
                     """
                         Malformed test classes detected:
@@ -57,6 +52,7 @@ class TestClassValidatorTest {
                             "WithNestedClassWithoutLogExtensionTests",
                         )
                     }],
+                        Integration tests with a `SystemLogExtension`: \[WithIntegrationTestAndLogExtensionTest],
                         Tests with extra `SystemLogExtension`: \[WithNonStaticAndMultipleLogExtensionTest],
                         Tests with non-static `SystemLogExtension`: \[WithNonStaticAndMultipleLogExtensionTest],
                         Tests with non-final `SystemLogExtension`: \[WithNonFinalLogExtensionTest],
@@ -96,6 +92,7 @@ class TestClassValidatorTest {
                             "WithNestedClassWithoutLogExtensionTests",
                         )
                     }],
+                        Integration tests with a `SystemLogExtension`: \[WithIntegrationTestAndLogExtensionTest],
                         Tests with extra `SystemLogExtension`: \[],
                         Tests with non-static `SystemLogExtension`: \[WithNonStaticAndMultipleLogExtensionTest],
                         Tests with non-final `SystemLogExtension`: \[WithNonFinalLogExtensionTest],
@@ -125,11 +122,6 @@ class TestClassValidatorTest {
             TestClassValidator.validate("com.zepben.testutils.junit")
         }.toThrow<AssertionError>()
             .withMessage(
-                //
-                // NOTE: We use regex to allow the order to change on different systems depending on how they load
-                //       the classes. If the load order changes, so do the order of the list/map elements. This was
-                //       first noticed as a difference between a Windows system and CI (Linux).
-                //
                 Pattern.compile(
                     """
                         Malformed test classes detected:
@@ -142,6 +134,7 @@ class TestClassValidatorTest {
                             "WithNestedClassWithoutLogExtensionTests",
                         )
                     }],
+                        Integration tests with a `SystemLogExtension`: \[WithIntegrationTestAndLogExtensionTest],
                         Tests with extra `SystemLogExtension`: \[${
                         inAnyOrder(
                             "WithNonStaticAndMultipleLogExtensionTest",
@@ -168,11 +161,22 @@ class TestClassValidatorTest {
             )
     }
 
+    @Test
+    internal fun `integration test classes are muted by their annotation, so need no log extension`() {
+        TestClassValidator.validate(packageName = "com.zepben.testutils.junit.data.integration")
+    }
+
+    @Test
+    internal fun `a package without test classes fails validation`() {
+        expect { TestClassValidator.validate("com.zepben.noSuchPackage") }.toThrow<AssertionError>()
+            .withMessage("No test classes found in com.zepben.noSuchPackage")
+    }
+
+    // Classpath discovery order differs across platforms.
     private fun inAnyOrder(vararg values: String): String =
         values.toList()
             .permutations()
             .joinToString(separator = "|", prefix = "(", postfix = ")") {
-                // Join the inner list with ", "
                 it.joinToString()
             }
 

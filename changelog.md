@@ -4,10 +4,24 @@
 * None.
 
 ### New Features
-* None.
+* Added support for integration tests that run against a zep-dev Environment, in `com.zepben.testutils.integration`:
+  * `@IntegrationTest` tags a test class `integration`, runs it on one thread, and hides a passing test's output while
+    leaving `beforeAll` setup visible. Use it directly, or on an application's own annotation that adds its
+    `ApplicationExtension`.
+  * `ApplicationExtension` connects to an application and prepares it once per JUnit run, and prints the Environment's
+    pod logs to stderr if preparation fails.
+  * `EnvironmentDescription` reads `zep-dev environment describe` output from `INTEGRATION_ENVIRONMENT`, and gives a
+    Kubernetes client pinned to the Environment's context and the addresses it publishes.
+  * `assertReleaseReady` checks that a Helm release is deployed and its pods are Ready.
+  * `eventually`, `integrationHttpClient`, `awaitSuccessfulGet`, `podLogs`, `Diagnostics` and `Database` for polling,
+    HTTP, pod logs, failure diagnostics and Postgres access.
+  * `ewb.EwbInstaller` and `ewb.EwbDataSet` install network, customer and diagram databases into an Environment's EWB.
+  * Their dependencies (Kubernetes client, Ktor client, kotlinx serialization and coroutines, PostgreSQL, EWB SDK) are
+    `provided`: add the ones you use to your project.
 
 ### Enhancements
-* None.
+* `TestClassValidator` accepts integration test classes (those carrying `@IntegrationTest`, directly or through
+  another annotation) without a `SystemLogExtension`, and reports any that also have one.
 
 ### Fixes
 * None.

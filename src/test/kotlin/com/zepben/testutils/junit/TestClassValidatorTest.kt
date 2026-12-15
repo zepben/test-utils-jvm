@@ -24,10 +24,10 @@ class TestClassValidatorTest {
 
     //
     // NOTE: The expected number of extensions detected in the `data` classes designed for testing. You might expect
-    //       2 and 8, but we can only get the field values from static members, so the non-static one is skipped.
+    //       2 and 9, but we can only get the field values from static members, so the non-static one is skipped.
     //
     private val expectedSystemErrInData = 2
-    private val expectedSystemOutInData = 7
+    private val expectedSystemOutInData = 8
 
     @Test
     internal fun `detects all the things we are worried about`() {
@@ -57,6 +57,7 @@ class TestClassValidatorTest {
                             "WithNestedClassWithoutLogExtensionTests",
                         )
                     }],
+                        Integration tests with a `SystemLogExtension`: \[WithIntegrationTestAndLogExtensionTest],
                         Tests with extra `SystemLogExtension`: \[WithNonStaticAndMultipleLogExtensionTest],
                         Tests with non-static `SystemLogExtension`: \[WithNonStaticAndMultipleLogExtensionTest],
                         Tests with non-final `SystemLogExtension`: \[WithNonFinalLogExtensionTest],
@@ -96,6 +97,7 @@ class TestClassValidatorTest {
                             "WithNestedClassWithoutLogExtensionTests",
                         )
                     }],
+                        Integration tests with a `SystemLogExtension`: \[WithIntegrationTestAndLogExtensionTest],
                         Tests with extra `SystemLogExtension`: \[],
                         Tests with non-static `SystemLogExtension`: \[WithNonStaticAndMultipleLogExtensionTest],
                         Tests with non-final `SystemLogExtension`: \[WithNonFinalLogExtensionTest],
@@ -142,6 +144,7 @@ class TestClassValidatorTest {
                             "WithNestedClassWithoutLogExtensionTests",
                         )
                     }],
+                        Integration tests with a `SystemLogExtension`: \[WithIntegrationTestAndLogExtensionTest],
                         Tests with extra `SystemLogExtension`: \[${
                         inAnyOrder(
                             "WithNonStaticAndMultipleLogExtensionTest",
@@ -166,6 +169,17 @@ class TestClassValidatorTest {
                     """.trimIndent(),
                 ),
             )
+    }
+
+    @Test
+    internal fun `integration test classes are muted by their annotation, so need no log extension`() {
+        TestClassValidator.validate(packageName = "com.zepben.testutils.junit.data.integration")
+    }
+
+    @Test
+    internal fun `a package without test classes fails validation`() {
+        expect { TestClassValidator.validate("com.zepben.noSuchPackage") }.toThrow<AssertionError>()
+            .withMessage("No test classes found in com.zepben.noSuchPackage")
     }
 
     private fun inAnyOrder(vararg values: String): String =

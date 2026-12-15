@@ -8,6 +8,7 @@
 package com.zepben.testutils.integration
 
 import io.kubernetes.client.openapi.apis.CoreV1Api
+import org.intellij.lang.annotations.Language
 import java.time.Instant
 
 /**
@@ -76,5 +77,13 @@ class Diagnostics internal constructor(private val environment: EnvironmentDescr
                 "---- $key" + (notes[key]?.let { "   $it" } ?: "") + "\n" +
                     log.fold({ it.trimEnd().ifEmpty { "(empty)" } }, { "(unavailable: $it)" })
             }.ifEmpty { "(no pods)" }
+
+        /** The rows [sql] returns, one per line as `column=value | column=value`. */
+        fun rows(database: Database, @Language("SQL") sql: String, vararg parameters: Any?): String =
+            database.query(sql, *parameters) { row ->
+                (1..row.metaData.columnCount).joinToString(" | ") {
+                    "${row.metaData.getColumnName(it)}=${row.getString(it)}"
+                }
+            }.joinToString("\n").ifEmpty { "(no rows)" }
     }
 }

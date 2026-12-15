@@ -16,11 +16,15 @@ import io.kubernetes.client.openapi.models.V1PodList
 import io.kubernetes.client.openapi.models.V1PodSpec
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import java.sql.Connection
+import java.sql.DriverManager
+import java.sql.ResultSet
 import java.time.Instant
 import java.util.AbstractMap.SimpleEntry
 
@@ -111,6 +115,33 @@ class DiagnosticsTest {
         assertTrue(lines[2].endsWith("[1/1] Environment pod logs, since $since   $command"), lines[2])
         assertEquals(listOf("---- app/main", "started"), lines.subList(3, 5))
         verify { logRequest.sinceSeconds(any()) }
+    }
+
+    @Test
+    fun `table rows are shown as column=value pairs, and say when there are none`() {
+        val database = Database("127.0.0.1", 15432, "app", "owner", "secret")
+        // Two rows, then none: returnsMany repeats its last value, so the second query finds no rows.
+        val results = mockk<ResultSet>(relaxed = true) {
+            every { metaData.columnCount } returns 2
+            every { metaData.getColumnName(1) } returns "id"
+            every { metaData.getColumnName(2) } returns "state"
+            every { next() } returnsMany listOf(true, true, false)
+            every { getString(1) } returnsMany listOf("1", "2")
+            every { getString(2) } returnsMany listOf("done", null)
+        }
+        val connection = mockk<Connection>(relaxed = true) {
+            every { prepareStatement(any()).executeQuery() } returns results
+        }
+
+        mockkStatic(DriverManager::class) {
+            every { DriverManager.getConnection(any<String>(), any(), any()) } returns connection
+
+            assertEquals(
+                "id=1 | state=done\nid=2 | state=null",
+                Diagnostics.rows(database, "SELECT * FROM tasks WHERE wp = ?", 7),
+            )
+            assertEquals("(no rows)", Diagnostics.rows(database, "SELECT * FROM tasks WHERE wp = ?", 8))
+        }
     }
 
     @Test

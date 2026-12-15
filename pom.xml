@@ -141,6 +141,13 @@
             <artifactId>postgresql</artifactId>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <!-- The parent does not manage the EWB SDK version. -->
+            <groupId>com.zepben</groupId>
+            <artifactId>ewb-sdk</artifactId>
+            <version>1.16.0</version>
+            <scope>provided</scope>
+        </dependency>
 
         <dependency>
             <groupId>org.jetbrains.kotlin</groupId>

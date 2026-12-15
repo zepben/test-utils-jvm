@@ -8,6 +8,7 @@
 package com.zepben.testutils.integration
 
 import io.kubernetes.client.openapi.ApiClient
+import io.kubernetes.client.openapi.ApiException
 import io.kubernetes.client.util.ClientBuilder
 import io.kubernetes.client.util.KubeConfig
 import kotlinx.serialization.Serializable
@@ -86,3 +87,7 @@ data class EnvironmentDescription(
         }
     }
 }
+
+/** Network errors, requests that got no HTTP response (`ApiException.code` 0) and retryable HTTP statuses. */
+fun isTransientKubernetesFailure(ex: Exception): Boolean =
+    ex is IOException || (ex is ApiException && (ex.code == 0 || ex.code.isRetryableHttpStatus()))

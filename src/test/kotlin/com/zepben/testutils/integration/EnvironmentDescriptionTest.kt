@@ -8,9 +8,12 @@
 package com.zepben.testutils.integration
 
 import com.zepben.testutils.junit.SystemLogExtension
+import io.kubernetes.client.openapi.ApiException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import org.junit.jupiter.api.io.TempDir
@@ -98,5 +101,11 @@ class EnvironmentDescriptionTest {
     @Test
     fun `the Kubernetes client requires the Environment's context to be in the kubeconfig`() {
         assertThrows(IllegalStateException::class.java) { environment("missing-context").kubernetesClient() }
+    }
+
+    @Test
+    fun `Kubernetes retries transport and temporary HTTP failures but not other client errors`() {
+        for (code in listOf(0, 503, 429, 408)) assertTrue(isTransientKubernetesFailure(ApiException(code, "retry")))
+        for (code in listOf(403, 404)) assertFalse(isTransientKubernetesFailure(ApiException(code, "fatal")))
     }
 }

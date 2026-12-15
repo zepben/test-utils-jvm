@@ -9,9 +9,11 @@
 package com.zepben.testutils.junit
 
 import com.google.common.reflect.ClassPath
+import com.zepben.testutils.integration.IntegrationTest
 import org.hamcrest.MatcherAssert.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import org.junit.platform.commons.support.AnnotationSupport
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -30,13 +32,15 @@ object TestClassValidator {
      *     * Defined as static.
      *     * Defined as final/val.
      *     * Named `systemOut` or `systemErr` respectably.
+     * * Integration test classes, those carrying [IntegrationTest] directly or through another annotation, are muted
+     *   by that annotation instead, so they need no log suppression extension and must not have one.
      *
      * @param packageName Optional pacakge name to use as the root for testing. Defaults to "com.zepben".
      * @param allowMultiLogExtensions Optional flag to allow both SYSTEM_ERR and SYSTEM_OUT to be used together.
      * Defaults to `false`, which is the expected value when using Logback with a test config that moves all messages
      * to the same appender.
      *
-     * @throws AssertionError If test classes are detected that breach the rules.
+     * @throws AssertionError If no test classes are found, or test classes are detected that breach the rules.
      */
     fun validate(
         packageName: String = "com.zepben",
@@ -57,6 +61,8 @@ object TestClassValidator {
                 .filter { it.testMethods.isNotEmpty() }
                 .toList()
 
+        assertThat("No test classes found in $packageName", testClassDetails.isNotEmpty())
+
         val incorrectTestAnnotation = testClassDetails.filter { details ->
             details.testMethods.filterNot { it.isAnnotationPresent(Test::class.java) }.isNotEmpty()
         }
@@ -66,7 +72,11 @@ object TestClassValidator {
         }
 
         val missingSystemLogExtension = testClassDetails.filter { details ->
-            details.systemLogExtensions.isEmpty()
+            !details.isIntegrationTest && details.systemLogExtensions.isEmpty()
+        }
+
+        val integrationTestsWithSystemLogExtension = testClassDetails.filter { details ->
+            details.isIntegrationTest && details.systemLogExtensions.isNotEmpty()
         }
 
         val extraSystemLogExtension = if (allowMultiLogExtensions) emptyList() else testClassDetails.filter { details ->
@@ -104,6 +114,7 @@ object TestClassValidator {
                 Tests with incorrect `Test` annotations: $incorrectTestAnnotation,
                 Tests with unregistered `SystemLogExtension`: $unregisteredSystemLogExtensions,
                 Tests with missing `SystemLogExtension`: $missingSystemLogExtension,
+                Integration tests with a `SystemLogExtension`: $integrationTestsWithSystemLogExtension,
                 Tests with extra `SystemLogExtension`: $extraSystemLogExtension,
                 Tests with non-static `SystemLogExtension`: $nonStaticSystemLogExtension,
                 Tests with non-final `SystemLogExtension`: $nonFinalSystemLogExtension,
@@ -117,10 +128,12 @@ object TestClassValidator {
             incorrectTestAnnotation.isEmpty() &&
                 unregisteredSystemLogExtensions.isEmpty() &&
                 missingSystemLogExtension.isEmpty() &&
+                integrationTestsWithSystemLogExtension.isEmpty() &&
                 extraSystemLogExtension.isEmpty() &&
                 nonStaticSystemLogExtension.isEmpty() &&
                 nonFinalSystemLogExtension.isEmpty() &&
-                (allowMultiLogExtensions || (systemLogExtensionByType.size == 1)) &&
+                // None is fine when every test class is an integration test; missing extensions are reported above.
+                (allowMultiLogExtensions || (systemLogExtensionByType.size <= 1)) &&
                 (incorrectSystemLogExtensionNames.isEmpty()),
         )
     }
@@ -146,6 +159,10 @@ object TestClassValidator {
                     method.annotations.any { it.annotationClass.simpleName == "Test" }
                 }
                 .toList()
+        }
+
+        val isIntegrationTest: Boolean by lazy {
+            AnnotationSupport.isAnnotated(clazz, IntegrationTest::class.java)
         }
 
         val systemLogExtensions: List<Field> by lazy {

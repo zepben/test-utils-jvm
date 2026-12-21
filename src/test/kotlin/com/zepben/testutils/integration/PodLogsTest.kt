@@ -11,10 +11,12 @@ import com.zepben.testutils.junit.SystemLogExtension
 import io.kubernetes.client.openapi.ApiException
 import io.kubernetes.client.openapi.apis.CoreV1Api
 import io.kubernetes.client.openapi.models.V1Container
+import io.kubernetes.client.openapi.models.V1ContainerStatus
 import io.kubernetes.client.openapi.models.V1ObjectMeta
 import io.kubernetes.client.openapi.models.V1Pod
 import io.kubernetes.client.openapi.models.V1PodList
 import io.kubernetes.client.openapi.models.V1PodSpec
+import io.kubernetes.client.openapi.models.V1PodStatus
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -35,24 +37,41 @@ class PodLogsTest {
 
     private val core = mockk<CoreV1Api>()
     private val namespace = "integration"
-    private val logRequests = mutableMapOf<String, CoreV1Api.APIreadNamespacedPodLogRequest>()
+    private val logAnswers = mutableMapOf<String, () -> String>()
+    private val reads = mutableListOf<Read>()
+
+    /** A log read: the key it answered and the lookback it asked for. */
+    private data class Read(val key: String, val sinceSeconds: Int?)
 
     private fun pod(name: String, vararg containers: String) =
         V1Pod().metadata(V1ObjectMeta().name(name))
             .spec(V1PodSpec().containers(containers.map { V1Container().name(it) }))
 
-    /** The log request for [container] of [pod], which answers [log]. */
-    private fun logs(pod: String, container: String, log: () -> String) {
-        logRequests["$pod/$container"] = mockk {
-            every { sinceSeconds(any()) } returns this@mockk
-            every { execute() } answers { log() }
-        }
+    /** [key] (`<pod>/<container>`, with ` (previous)` for a previous run) answers [log]. */
+    private fun logs(key: String, log: () -> String) {
+        logAnswers[key] = log
     }
 
     init {
+        // Like the real client, each read is a fresh request whose builder methods change it and return it.
         every { core.readNamespacedPodLog(any(), namespace) } answers {
             val pod = firstArg<String>()
-            mockk { every { container(any()) } answers { logRequests.getValue("$pod/${firstArg<String>()}") } }
+            mockk {
+                every { container(any()) } answers {
+                    val container = firstArg<String>()
+                    var previous = false
+                    var sinceSeconds: Int? = null
+                    mockk<CoreV1Api.APIreadNamespacedPodLogRequest> {
+                        every { sinceSeconds(any()) } answers { sinceSeconds = firstArg(); this@mockk }
+                        every { previous(true) } answers { previous = true; this@mockk }
+                        every { execute() } answers {
+                            val key = "$pod/$container" + if (previous) " (previous)" else ""
+                            reads.add(Read(key, sinceSeconds))
+                            logAnswers.getValue(key)()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -60,9 +79,9 @@ class PodLogsTest {
     fun `reads every container, sorted, and keeps going past one that cannot be read`() {
         every { core.listNamespacedPod(namespace).execute() } returns
             V1PodList().items(listOf(pod("b", "main"), pod("a", "main", "sidecar")))
-        logs("a", "main") { "a main log" }
-        logs("a", "sidecar") { throw ApiException(404, "gone") }
-        logs("b", "main") { "b main log" }
+        logs("a/main") { "a main log" }
+        logs("a/sidecar") { throw ApiException(404, "gone") }
+        logs("b/main") { "b main log" }
 
         val logs = podLogs(core, namespace)
 
@@ -80,7 +99,7 @@ class PodLogsTest {
             every { execute() } returns V1PodList().items(listOf(pod("job", "main")))
         }
         every { core.listNamespacedPod(namespace) } returns pods
-        logs("job", "main") { "job log" }
+        logs("job/main") { "job log" }
         val since = Instant.parse("2026-01-01T00:00:00Z")
         val clock = Clock.fixed(Instant.parse("2026-01-01T00:01:00Z"), ZoneOffset.UTC)
 
@@ -88,6 +107,48 @@ class PodLogsTest {
 
         assertEquals(mapOf("job/main" to "job log"), logs.mapValues { it.value.getOrThrow() })
         verify { pods.labelSelector("app=job") }
-        verify { logRequests.getValue("job/main").sinceSeconds(61) }
+        assertEquals(listOf(Read("job/main", 61)), reads)
+    }
+
+    @Test
+    fun `reads init containers and the previous run of a restarted container`() {
+        val crashing = pod("app", "main", "sidecar")
+            .apply { spec!!.initContainers(listOf(V1Container().name("migrate"))) }
+            .status(
+                V1PodStatus()
+                    .initContainerStatuses(listOf(V1ContainerStatus().name("migrate").restartCount(0)))
+                    .containerStatuses(
+                        listOf(
+                            V1ContainerStatus().name("main").restartCount(3),
+                            V1ContainerStatus().name("sidecar").restartCount(0),
+                        )
+                    )
+            )
+        every { core.listNamespacedPod(namespace).execute() } returns V1PodList().items(listOf(crashing))
+        logs("app/migrate") { "migrated" }
+        logs("app/main") { "" }
+        logs("app/main (previous)") { "Exception in thread main" }
+        logs("app/sidecar") { "sidecar log" }
+        val since = Instant.parse("2026-01-01T00:00:00Z")
+        val clock = Clock.fixed(Instant.parse("2026-01-01T00:01:00Z"), ZoneOffset.UTC)
+
+        val logs = podLogs(core, namespace, since = since, clock = clock)
+
+        assertEquals(
+            mapOf(
+                "app/main" to "",
+                "app/main (previous)" to "Exception in thread main",
+                "app/migrate" to "migrated",
+                "app/sidecar" to "sidecar log",
+            ),
+            logs.mapValues { it.value.getOrThrow() },
+        )
+        assertEquals(listOf("app/main", "app/main (previous)", "app/migrate", "app/sidecar"), logs.keys.toList())
+        // Only the restarted container's previous run is read, and it is read whole.
+        assertEquals(
+            setOf(Read("app/migrate", 61), Read("app/main", 61), Read("app/main (previous)", null), Read("app/sidecar", 61)),
+            reads.toSet(),
+        )
+        assertEquals(4, reads.size)
     }
 }
